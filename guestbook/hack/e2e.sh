@@ -60,6 +60,9 @@ check "add entry" 201 -X POST -H 'Content-Type: application/json' \
 check "list entries" 200 "$base/api/entries"
 grep -q "$msg" /tmp/e2e-body || fail "new entry missing from list: $(cat /tmp/e2e-body)"
 echo "e2e: ok   new entry is listed"
+check "metrics" 200 "$base/metrics"
+grep -Eq '^guestbook_entries_created_total [1-9][0-9]*$' /tmp/e2e-body || fail "created counter did not increase: $(cat /tmp/e2e-body)"
+grep -q 'guestbook_http_requests_total{route="POST /api/entries",method="POST",code="201"}' /tmp/e2e-body || fail "request counter missing: $(cat /tmp/e2e-body)"
 check "reject empty entry" 400 -X POST -H 'Content-Type: application/json' -d '{}' "$base/api/entries"
 check "index page" 200 "$base/"
 
