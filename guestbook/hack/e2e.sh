@@ -54,6 +54,31 @@ check() { # check <name> <expected-status> <curl args...>
 
 check "healthz" 200 "$base/healthz"
 check "readyz (redis reachable)" 200 "$base/readyz"
+
+# Readiness must track Redis availability, while liveness must keep the
+# guestbook process running through a temporary Redis outage.
+pod=$(k get pods -l app.kubernetes.io/name=guestbook -o jsonpath='{.items[0].metadata.name}')
+restarts=$(k get pod "$pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+k scale deploy/redis --replicas=0 >/dev/null
+i=0
+while :; do
+  ready=$(k get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+  [ "$ready" = False ] && break
+  i=$((i + 1)); [ "$i" -lt 60 ] || fail "guestbook stayed ready after Redis scaled to zero"
+  sleep 2
+done
+current_restarts=$(k get pod "$pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+[ "$current_restarts" = "$restarts" ] || fail "guestbook restarted during Redis outage ($restarts -> $current_restarts)"
+echo "e2e: ok   guestbook becomes not ready without restarting when Redis is unavailable"
+k scale deploy/redis --replicas=1 >/dev/null
+k rollout status deploy/redis --timeout=180s || fail "redis did not recover"
+i=0
+until [ "$(k get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; do
+  i=$((i + 1)); [ "$i" -lt 60 ] || fail "guestbook did not become ready after Redis recovered"
+  sleep 2
+done
+echo "e2e: ok   guestbook becomes ready again after Redis recovers"
+
 msg="e2e-$(date +%s)"
 check "add entry" 201 -X POST -H 'Content-Type: application/json' \
   -d "{\"name\":\"e2e\",\"message\":\"$msg\"}" "$base/api/entries"
