@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -35,6 +36,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /api/entries", s.listEntries)
 	mux.HandleFunc("POST /api/entries", s.addEntry)
+	mux.HandleFunc("DELETE /api/entries/{id}", s.deleteEntry)
 	mux.Handle("GET /", http.FileServerFS(s.page))
 	return mux
 }
@@ -96,6 +98,35 @@ func (s *Server) addEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, e)
+}
+
+func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
+	idText := r.PathValue("id")
+	if idText == "" {
+		writeError(w, http.StatusBadRequest, "id must be a positive integer")
+		return
+	}
+	for _, c := range idText {
+		if c < '0' || c > '9' {
+			writeError(w, http.StatusBadRequest, "id must be a positive integer")
+			return
+		}
+	}
+	id, err := strconv.ParseInt(idText, 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id must be a positive integer")
+		return
+	}
+	if err := s.store.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "entry not found")
+			return
+		}
+		s.log.Error("delete entry", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not delete entry")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

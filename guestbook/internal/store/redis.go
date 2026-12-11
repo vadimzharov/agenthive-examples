@@ -57,6 +57,30 @@ func (r *Redis) List(ctx context.Context, limit int) ([]Entry, error) {
 	return out, nil
 }
 
+func (r *Redis) Delete(ctx context.Context, id int64) error {
+	raw, err := r.c.LRange(ctx, entriesKey, 0, -1).Result()
+	if err != nil {
+		return fmt.Errorf("list entries for deletion: %w", err)
+	}
+	for _, item := range raw {
+		var e Entry
+		if err := json.Unmarshal([]byte(item), &e); err != nil {
+			return fmt.Errorf("decode entry: %w", err)
+		}
+		if e.ID == id {
+			removed, err := r.c.LRem(ctx, entriesKey, 1, item).Result()
+			if err != nil {
+				return fmt.Errorf("delete entry: %w", err)
+			}
+			if removed == 0 {
+				return ErrNotFound
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 func (r *Redis) Ping(ctx context.Context) error { return r.c.Ping(ctx).Err() }
 
 // Close closes the connection pool.
