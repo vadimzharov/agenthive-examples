@@ -33,7 +33,7 @@ fail() {
 echo "e2e: deploying $IMAGE to namespace $NS"
 # Every manifest in deploy/, with the guestbook image placeholder replaced.
 for f in deploy/*.yaml; do echo ---; sed "s#image: guestbook:latest.*#image: $IMAGE#" "$f"; done | k apply -f -
-k rollout status deploy/redis --timeout=180s || fail "redis did not become ready"
+k rollout status statefulset/redis --timeout=180s || fail "redis did not become ready"
 k rollout status deploy/guestbook --timeout=180s || fail "guestbook did not become ready"
 
 k port-forward svc/guestbook "$PORT:80" >/dev/null 2>&1 &
@@ -60,6 +60,12 @@ check "add entry" 201 -X POST -H 'Content-Type: application/json' \
 check "list entries" 200 "$base/api/entries"
 grep -q "$msg" /tmp/e2e-body || fail "new entry missing from list: $(cat /tmp/e2e-body)"
 echo "e2e: ok   new entry is listed"
+k delete pod redis-0 --wait=true --timeout=180s || fail "could not delete redis pod"
+k wait --for=condition=Ready pod/redis-0 --timeout=180s || fail "redis pod did not recover"
+check "readyz after redis restart" 200 "$base/readyz"
+check "list entries after redis restart" 200 "$base/api/entries"
+grep -q "$msg" /tmp/e2e-body || fail "entry missing after redis restart: $(cat /tmp/e2e-body)"
+echo "e2e: ok   entry persisted across redis restart"
 check "reject empty entry" 400 -X POST -H 'Content-Type: application/json' -d '{}' "$base/api/entries"
 check "index page" 200 "$base/"
 
