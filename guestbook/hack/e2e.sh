@@ -54,6 +54,21 @@ check() { # check <name> <expected-status> <curl args...>
 
 check "healthz" 200 "$base/healthz"
 check "readyz (redis reachable)" 200 "$base/readyz"
+
+# Readiness should track Redis availability without restarting the process.
+guestbook_pod=$(k get pods -l app.kubernetes.io/name=guestbook -o jsonpath='{.items[0].metadata.name}')
+restarts_before=$(k get pod "$guestbook_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+echo "e2e: scaling Redis down to check guestbook readiness"
+k scale deploy/redis --replicas=0 >/dev/null
+k wait --for=condition=Ready=false "pod/$guestbook_pod" --timeout=90s || fail "guestbook stayed ready while Redis was down"
+restarts_during=$(k get pod "$guestbook_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+[ "$restarts_during" = "$restarts_before" ] || fail "guestbook restarted while Redis was down ($restarts_before -> $restarts_during)"
+echo "e2e: ok   guestbook not ready and not restarted without Redis"
+k scale deploy/redis --replicas=1 >/dev/null
+k rollout status deploy/redis --timeout=180s || fail "redis did not recover"
+k wait --for=condition=Ready "pod/$guestbook_pod" --timeout=90s || fail "guestbook did not become ready after Redis recovered"
+echo "e2e: ok   guestbook ready after Redis recovery"
+
 msg="e2e-$(date +%s)"
 check "add entry" 201 -X POST -H 'Content-Type: application/json' \
   -d "{\"name\":\"e2e\",\"message\":\"$msg\"}" "$base/api/entries"
