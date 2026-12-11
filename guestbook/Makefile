@@ -1,6 +1,9 @@
 # IMAGE_REPO is required for `image` and `e2e`: <registry>/<project>/guestbook.
 IMAGE_REPO ?=
-TAG ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+# The commit, plus a timestamp when the tree has uncommitted changes, so an
+# e2e run before committing never reuses an older image.
+TAG ?= $(shell sha=$$(git rev-parse --short HEAD 2>/dev/null || echo dev); \
+	if [ -n "$$(git status --porcelain 2>/dev/null)" ]; then echo "$$sha-dirty-$$(date +%s)"; else echo "$$sha"; fi)
 IMAGE := $(IMAGE_REPO):$(TAG)
 
 .PHONY: test image e2e run
