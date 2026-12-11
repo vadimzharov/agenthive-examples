@@ -27,6 +27,18 @@ func (m *Memory) Add(_ context.Context, e Entry) (Entry, error) {
 	return e, nil
 }
 
+func (m *Memory) Delete(_ context.Context, id int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, e := range m.entries {
+		if e.ID == id {
+			m.entries = append(m.entries[:i], m.entries[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (m *Memory) List(_ context.Context, limit int) ([]Entry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

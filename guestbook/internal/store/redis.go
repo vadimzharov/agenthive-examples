@@ -41,6 +41,27 @@ func (r *Redis) Add(ctx context.Context, e Entry) (Entry, error) {
 	return e, nil
 }
 
+func (r *Redis) Delete(ctx context.Context, id int64) (bool, error) {
+	// Find and remove the matching list element atomically so concurrent deletes
+	// cannot both report success.
+	const script = `
+local entries = redis.call('LRANGE', KEYS[1], 0, -1)
+for _, raw in ipairs(entries) do
+  local entry = cjson.decode(raw)
+  if tonumber(entry.id) == tonumber(ARGV[1]) then
+    redis.call('LREM', KEYS[1], 1, raw)
+    return 1
+  end
+end
+return 0
+`
+	n, err := r.c.Eval(ctx, script, []string{entriesKey}, id).Int()
+	if err != nil {
+		return false, fmt.Errorf("delete entry: %w", err)
+	}
+	return n == 1, nil
+}
+
 func (r *Redis) List(ctx context.Context, limit int) ([]Entry, error) {
 	raw, err := r.c.LRange(ctx, entriesKey, 0, int64(limit-1)).Result()
 	if err != nil {

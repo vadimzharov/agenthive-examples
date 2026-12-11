@@ -57,9 +57,15 @@ check "readyz (redis reachable)" 200 "$base/readyz"
 msg="e2e-$(date +%s)"
 check "add entry" 201 -X POST -H 'Content-Type: application/json' \
   -d "{\"name\":\"e2e\",\"message\":\"$msg\"}" "$base/api/entries"
+entry_id=$(sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p' /tmp/e2e-body)
+[ -n "$entry_id" ] || fail "add entry response did not contain an ID: $(cat /tmp/e2e-body)"
 check "list entries" 200 "$base/api/entries"
 grep -q "$msg" /tmp/e2e-body || fail "new entry missing from list: $(cat /tmp/e2e-body)"
 echo "e2e: ok   new entry is listed"
+check "delete entry" 204 -X DELETE "$base/api/entries/$entry_id"
+check "list after delete" 200 "$base/api/entries"
+if grep -q "$msg" /tmp/e2e-body; then fail "deleted entry still listed: $(cat /tmp/e2e-body)"; fi
+echo "e2e: ok   deleted entry is absent"
 check "reject empty entry" 400 -X POST -H 'Content-Type: application/json' -d '{}' "$base/api/entries"
 check "index page" 200 "$base/"
 

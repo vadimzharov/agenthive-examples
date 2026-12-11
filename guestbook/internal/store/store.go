@@ -18,6 +18,8 @@ type Entry struct {
 type Store interface {
 	// Add stores e, assigning its ID and CreatedAt, and returns the stored entry.
 	Add(ctx context.Context, e Entry) (Entry, error)
+	// Delete removes the entry with id and reports whether it existed.
+	Delete(ctx context.Context, id int64) (bool, error)
 	// List returns up to limit entries, newest first.
 	List(ctx context.Context, limit int) ([]Entry, error)
 	// Ping reports whether the store is reachable.
