@@ -53,6 +53,60 @@ func TestAddAndList(t *testing.T) {
 	}
 }
 
+func TestListLimitValidationAndBounds(t *testing.T) {
+	ts := newTestServer(t)
+	for i := 0; i < 105; i++ {
+		resp := post(t, ts, `{"name":"ann","message":"entry"}`)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("add entry: status %d", resp.StatusCode)
+		}
+	}
+
+	for _, limit := range []string{"abc", "0", "-1", ""} {
+		resp, err := http.Get(ts.URL + "/api/entries?limit=" + limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("limit %q: status %d, want 400", limit, resp.StatusCode)
+		}
+		var got map[string]string
+		if err := json.Unmarshal(body, &got); err != nil || got["error"] == "" {
+			t.Errorf("limit %q: body %q is not a JSON error", limit, body)
+		}
+	}
+
+	for _, tc := range []struct {
+		limit string
+		want  int
+	}{{"", 20}, {"3", 3}, {"1000000", 100}} {
+		path := "/api/entries"
+		if tc.limit != "" {
+			path += "?limit=" + tc.limit
+		}
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Entries []store.Entry `json:"entries"`
+		}
+		decodeErr := json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if resp.StatusCode != http.StatusOK || len(got.Entries) != tc.want {
+			t.Errorf("limit %q: status %d, got %d entries, want %d", tc.limit, resp.StatusCode, len(got.Entries), tc.want)
+		}
+	}
+}
+
 func TestAddValidation(t *testing.T) {
 	ts := newTestServer(t)
 	for _, body := range []string{`{`, `{"name":"ann"}`, `{"name":" ","message":"hi"}`} {

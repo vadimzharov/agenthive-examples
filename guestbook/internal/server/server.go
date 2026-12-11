@@ -14,7 +14,10 @@ import (
 	"github.com/vadimzharov/agenthive-examples/guestbook/internal/store"
 )
 
-const defaultLimit = 20
+const (
+	defaultLimit = 20
+	maxLimit     = 100
+)
 
 // Server serves the guestbook.
 type Server struct {
@@ -55,13 +58,20 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listEntries(w http.ResponseWriter, r *http.Request) {
 	limit := defaultLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
+	if values, ok := r.URL.Query()["limit"]; ok {
+		v := ""
+		if len(values) > 0 {
+			v = values[0]
+		}
 		n, err := strconv.Atoi(v)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
 			return
 		}
 		limit = n
+		if limit > maxLimit {
+			limit = maxLimit
+		}
 	}
 	entries, err := s.store.List(r.Context(), limit)
 	if err != nil {
