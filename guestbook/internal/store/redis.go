@@ -57,6 +57,27 @@ func (r *Redis) List(ctx context.Context, limit int) ([]Entry, error) {
 	return out, nil
 }
 
+func (r *Redis) Delete(ctx context.Context, id int64) (bool, error) {
+	// Scan and remove in one Redis operation so concurrent changes cannot make
+	// us remove a different entry with the same serialized value.
+	const script = `
+local entries = redis.call('LRANGE', KEYS[1], 0, -1)
+for _, raw in ipairs(entries) do
+  local entry = cjson.decode(raw)
+  if tonumber(entry.id) == tonumber(ARGV[1]) then
+    redis.call('LREM', KEYS[1], 1, raw)
+    return 1
+  end
+end
+return 0
+`
+	n, err := r.c.Eval(ctx, script, []string{entriesKey}, id).Int()
+	if err != nil {
+		return false, fmt.Errorf("delete entry: %w", err)
+	}
+	return n == 1, nil
+}
+
 func (r *Redis) Ping(ctx context.Context) error { return r.c.Ping(ctx).Err() }
 
 // Close closes the connection pool.

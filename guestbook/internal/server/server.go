@@ -35,6 +35,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /api/entries", s.listEntries)
 	mux.HandleFunc("POST /api/entries", s.addEntry)
+	mux.HandleFunc("DELETE /api/entries/{id}", s.deleteEntry)
 	mux.Handle("GET /", http.FileServerFS(s.page))
 	return mux
 }
@@ -96,6 +97,25 @@ func (s *Server) addEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, e)
+}
+
+func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id must be a positive integer")
+		return
+	}
+	found, err := s.store.Delete(r.Context(), id)
+	if err != nil {
+		s.log.Error("delete entry", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "could not delete entry")
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "entry not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
