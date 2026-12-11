@@ -56,6 +56,9 @@ func (s *Server) Handler() http.Handler {
 		recorder := &statusRecorder{ResponseWriter: w}
 		mux.ServeHTTP(recorder, r)
 		route := r.Pattern
+		if _, pattern, ok := strings.Cut(route, " "); ok {
+			route = pattern
+		}
 		if route == "" {
 			route = "unmatched"
 		}

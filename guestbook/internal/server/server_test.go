@@ -101,8 +101,8 @@ func TestMetrics(t *testing.T) {
 	text := string(body)
 	for _, want := range []string{
 		"# TYPE guestbook_http_requests_total counter",
-		`guestbook_http_requests_total{route="POST /api/entries",method="POST",code="201"} 1`,
-		`guestbook_http_requests_total{route="GET /api/entries",method="GET",code="200"} 1`,
+		`guestbook_http_requests_total{route="/api/entries",method="POST",code="201"} 1`,
+		`guestbook_http_requests_total{route="/api/entries",method="GET",code="200"} 1`,
 		"# TYPE guestbook_entries_created_total counter",
 		"guestbook_entries_created_total 1",
 	} {
