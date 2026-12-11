@@ -53,6 +53,55 @@ func TestAddAndList(t *testing.T) {
 	}
 }
 
+func TestListLimit(t *testing.T) {
+	ts := newTestServer(t)
+	for i := 0; i < 105; i++ {
+		if resp := post(t, ts, `{"name":"ann","message":"entry"}`); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("add entry %d: status %d", i, resp.StatusCode)
+		}
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{query: "", want: 20},
+		{query: "?limit=1", want: 1},
+		{query: "?limit=1000000", want: 100},
+	} {
+		resp, err := http.Get(ts.URL + "/api/entries" + tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Entries []store.Entry }
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			resp.Body.Close()
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(got.Entries) != tc.want {
+			t.Errorf("GET %s: status %d, got %d entries, want %d", tc.query, resp.StatusCode, len(got.Entries), tc.want)
+		}
+	}
+
+	for _, query := range []string{"?limit=abc", "?limit=", "?limit=0", "?limit=-1"} {
+		resp, err := http.Get(ts.URL + "/api/entries" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]string
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			resp.Body.Close()
+			t.Errorf("GET %s: invalid JSON error body: %v", query, err)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || got["error"] == "" {
+			t.Errorf("GET %s: status %d, body %v, want JSON error with status 400", query, resp.StatusCode, got)
+		}
+	}
+}
+
 func TestAddValidation(t *testing.T) {
 	ts := newTestServer(t)
 	for _, body := range []string{`{`, `{"name":"ann"}`, `{"name":" ","message":"hi"}`} {
