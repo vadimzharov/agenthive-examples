@@ -63,4 +63,27 @@ echo "e2e: ok   new entry is listed"
 check "reject empty entry" 400 -X POST -H 'Content-Type: application/json' -d '{}' "$base/api/entries"
 check "index page" 200 "$base/"
 
+# Redis availability controls guestbook readiness, but must not affect its
+# liveness. Keep the same guestbook pod and verify its restart count stays put.
+guestbook_pod=$(k get pods -l app.kubernetes.io/name=guestbook -o jsonpath='{.items[0].metadata.name}')
+restarts_before=$(k get pod "$guestbook_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+k scale deploy/redis --replicas=0 >/dev/null
+i=0
+while [ "$(k get pod "$guestbook_pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)" != False ]; do
+  i=$((i + 1)); [ $i -lt 30 ] || fail "guestbook did not become unready after Redis scaled to zero"
+  sleep 1
+done
+restarts_during=$(k get pod "$guestbook_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+[ "$restarts_during" = "$restarts_before" ] || fail "guestbook restarted while Redis was unavailable ($restarts_before -> $restarts_during)"
+echo "e2e: ok   guestbook unready without restart when Redis is down"
+
+k scale deploy/redis --replicas=1 >/dev/null
+k rollout status deploy/redis --timeout=180s || fail "redis did not recover"
+k wait --for=condition=Ready "pod/$guestbook_pod" --timeout=180s || fail "guestbook did not become ready after Redis recovered"
+restarts_after=$(k get pod "$guestbook_pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+[ "$restarts_after" = "$restarts_before" ] || fail "guestbook restarted during Redis recovery ($restarts_before -> $restarts_after)"
+check "readyz after Redis recovery" 200 "$base/readyz"
+check "API after Redis recovery" 200 "$base/api/entries"
+echo "e2e: ok   guestbook ready without restart after Redis recovery"
+
 echo "e2e: PASS"
