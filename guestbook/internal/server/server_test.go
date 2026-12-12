@@ -53,6 +53,47 @@ func TestAddAndList(t *testing.T) {
 	}
 }
 
+func TestListLimitValidation(t *testing.T) {
+	ts := newTestServer(t)
+	for _, limit := range []string{"abc", "0", "-1", ""} {
+		resp, err := http.Get(ts.URL + "/api/entries?limit=" + limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]string
+		err = json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if err != nil {
+			t.Errorf("limit %q: decode error response: %v", limit, err)
+			continue
+		}
+		if resp.StatusCode != http.StatusBadRequest || got["error"] == "" {
+			t.Errorf("limit %q: status/body = %d/%v, want 400 with JSON error", limit, resp.StatusCode, got)
+		}
+	}
+}
+
+func TestListLimitClampsAt100(t *testing.T) {
+	ts := newTestServer(t)
+	for i := 0; i < 101; i++ {
+		if resp := post(t, ts, `{"name":"ann","message":"entry"}`); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("add entry %d: status %d", i, resp.StatusCode)
+		}
+	}
+	resp, err := http.Get(ts.URL + "/api/entries?limit=1000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got struct{ Entries []store.Entry }
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 100 {
+		t.Fatalf("got %d entries, want limit clamped to 100", len(got.Entries))
+	}
+}
+
 func TestAddValidation(t *testing.T) {
 	ts := newTestServer(t)
 	for _, body := range []string{`{`, `{"name":"ann"}`, `{"name":" ","message":"hi"}`} {
