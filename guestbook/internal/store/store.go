@@ -20,6 +20,8 @@ type Store interface {
 	Add(ctx context.Context, e Entry) (Entry, error)
 	// List returns up to limit entries, newest first.
 	List(ctx context.Context, limit int) ([]Entry, error)
+	// Delete removes the entry with id and reports whether it existed.
+	Delete(ctx context.Context, id int64) (bool, error)
 	// Ping reports whether the store is reachable.
 	Ping(ctx context.Context) error
 }
