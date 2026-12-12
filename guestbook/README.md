@@ -7,6 +7,7 @@ A small guestbook: a Go HTTP service that stores entries in Redis.
 | `GET /` | The guestbook page |
 | `GET /api/entries?limit=N` | The newest entries (default 20) |
 | `POST /api/entries` | Add an entry: `{"name": "...", "message": "..."}` |
+| `GET /metrics` | Prometheus text metrics |
 | `GET /healthz` | Liveness: the process is up |
 | `GET /readyz` | Readiness: Redis is reachable |
 
