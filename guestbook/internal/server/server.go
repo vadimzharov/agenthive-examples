@@ -55,6 +55,8 @@ func (s *Server) Handler() http.Handler {
 		route := r.Pattern
 		if route == "" {
 			route = "unmatched"
+		} else if _, path, ok := strings.Cut(route, " "); ok {
+			route = path
 		}
 		code := sw.status
 		if code == 0 {

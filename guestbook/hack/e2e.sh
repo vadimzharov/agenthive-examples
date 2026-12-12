@@ -54,6 +54,11 @@ check() { # check <name> <expected-status> <curl args...>
 
 check "healthz" 200 "$base/healthz"
 check "readyz (redis reachable)" 200 "$base/readyz"
+# Capture the counter before this test's POST so existing entries do not make
+# the check depend on a freshly reset store.
+check "metrics before add" 200 "$base/metrics"
+created_before=$(awk '$1 == "guestbook_entries_created_total" {print $2}' /tmp/e2e-body)
+[ -n "$created_before" ] || fail "created counter missing before add: $(cat /tmp/e2e-body)"
 msg="e2e-$(date +%s)"
 check "add entry" 201 -X POST -H 'Content-Type: application/json' \
   -d "{\"name\":\"e2e\",\"message\":\"$msg\"}" "$base/api/entries"
@@ -61,7 +66,8 @@ check "list entries" 200 "$base/api/entries"
 grep -q "$msg" /tmp/e2e-body || fail "new entry missing from list: $(cat /tmp/e2e-body)"
 echo "e2e: ok   new entry is listed"
 check "metrics" 200 "$base/metrics"
-grep -q '^guestbook_entries_created_total 1$' /tmp/e2e-body || fail "created counter did not increment: $(cat /tmp/e2e-body)"
+created_after=$(awk '$1 == "guestbook_entries_created_total" {print $2}' /tmp/e2e-body)
+[ -n "$created_after" ] && [ "$created_after" -eq "$((created_before + 1))" ] || fail "created counter did not increment from $created_before: $(cat /tmp/e2e-body)"
 echo "e2e: ok   created counter incremented"
 check "reject empty entry" 400 -X POST -H 'Content-Type: application/json' -d '{}' "$base/api/entries"
 check "index page" 200 "$base/"
