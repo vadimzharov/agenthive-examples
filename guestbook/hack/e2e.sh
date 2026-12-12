@@ -54,6 +54,32 @@ check() { # check <name> <expected-status> <curl args...>
 
 check "healthz" 200 "$base/healthz"
 check "readyz (redis reachable)" 200 "$base/readyz"
+
+# Removing Redis should make the guestbook unready while its liveness probe
+# keeps the process running. Restore Redis and verify service recovers.
+guestbook_pod=$(k get pods -l app.kubernetes.io/name=guestbook \
+  -o jsonpath='{.items[0].metadata.name}')
+[ -n "$guestbook_pod" ] || fail "guestbook pod not found"
+restarts_before=$(k get pod "$guestbook_pod" \
+  -o jsonpath='{.status.containerStatuses[0].restartCount}')
+k scale deploy/redis --replicas=0 >/dev/null || fail "could not scale Redis down"
+i=0
+while :; do
+  ready=$(k get pod "$guestbook_pod" \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+  [ "$ready" = False ] && break
+  i=$((i + 1)); [ $i -lt 60 ] || fail "guestbook stayed ready without Redis"
+  sleep 2
+done
+restarts_during=$(k get pod "$guestbook_pod" \
+  -o jsonpath='{.status.containerStatuses[0].restartCount}')
+[ "$restarts_during" = "$restarts_before" ] || fail "guestbook restarted without Redis"
+echo "e2e: ok   guestbook becomes unready without restarting when Redis is down"
+k scale deploy/redis --replicas=1 >/dev/null || fail "could not restore Redis"
+k rollout status deploy/redis --timeout=180s || fail "redis did not recover"
+k rollout status deploy/guestbook --timeout=180s || fail "guestbook did not recover"
+check "readyz after Redis recovery" 200 "$base/readyz"
+
 msg="e2e-$(date +%s)"
 check "add entry" 201 -X POST -H 'Content-Type: application/json' \
   -d "{\"name\":\"e2e\",\"message\":\"$msg\"}" "$base/api/entries"
