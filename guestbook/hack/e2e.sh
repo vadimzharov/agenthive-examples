@@ -19,6 +19,7 @@ cleanup() {
   [ -n "$pf_pid" ] && kill "$pf_pid" 2>/dev/null || true
   if [ "${KEEP:-0}" != 1 ]; then
     k delete -f deploy/ --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    k delete pvc data-redis-0 --ignore-not-found --wait=false >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT INT TERM
@@ -33,7 +34,7 @@ fail() {
 echo "e2e: deploying $IMAGE to namespace $NS"
 # Every manifest in deploy/, with the guestbook image placeholder replaced.
 for f in deploy/*.yaml; do echo ---; sed "s#image: guestbook:latest.*#image: $IMAGE#" "$f"; done | k apply -f -
-k rollout status deploy/redis --timeout=180s || fail "redis did not become ready"
+k rollout status statefulset/redis --timeout=180s || fail "redis did not become ready"
 k rollout status deploy/guestbook --timeout=180s || fail "guestbook did not become ready"
 
 k port-forward svc/guestbook "$PORT:80" >/dev/null 2>&1 &
@@ -60,6 +61,11 @@ check "add entry" 201 -X POST -H 'Content-Type: application/json' \
 check "list entries" 200 "$base/api/entries"
 grep -q "$msg" /tmp/e2e-body || fail "new entry missing from list: $(cat /tmp/e2e-body)"
 echo "e2e: ok   new entry is listed"
+k delete pod redis-0 --wait=true --timeout=60s || fail "could not delete Redis pod"
+k rollout status statefulset/redis --timeout=180s || fail "Redis did not recover after restart"
+check "list entries after Redis restart" 200 "$base/api/entries"
+grep -q "$msg" /tmp/e2e-body || fail "entry missing after Redis restart: $(cat /tmp/e2e-body)"
+echo "e2e: ok   entry persisted after Redis restart"
 check "reject empty entry" 400 -X POST -H 'Content-Type: application/json' -d '{}' "$base/api/entries"
 check "index page" 200 "$base/"
 
