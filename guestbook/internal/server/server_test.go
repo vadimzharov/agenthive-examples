@@ -75,3 +75,39 @@ func TestHealthAndPage(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsOutput(t *testing.T) {
+	ts := newTestServer(t)
+	if resp := post(t, ts, `{"name":"ann","message":"hello"}`); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("add: status %d", resp.StatusCode)
+	}
+	resp, err := http.Get(ts.URL + "/api/entries")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	resp, err = http.Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(body)
+	for _, want := range []string{
+		"# TYPE guestbook_http_requests_total counter",
+		`guestbook_http_requests_total{route="/api/entries",method="POST",code="201"} 1`,
+		`guestbook_http_requests_total{route="/api/entries",method="GET",code="200"} 1`,
+		"# TYPE guestbook_entries_created_total counter",
+		"guestbook_entries_created_total 1",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("metrics missing %q:\n%s", want, got)
+		}
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain; version=0.0.4") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+}

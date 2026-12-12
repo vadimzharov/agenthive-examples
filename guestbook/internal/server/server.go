@@ -4,11 +4,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vadimzharov/agenthive-examples/guestbook/internal/store"
@@ -18,14 +22,22 @@ const defaultLimit = 20
 
 // Server serves the guestbook.
 type Server struct {
-	store store.Store
-	page  fs.FS
-	log   *slog.Logger
+	store          store.Store
+	page           fs.FS
+	log            *slog.Logger
+	metricsMu      sync.Mutex
+	requests       map[requestMetric]uint64
+	entriesCreated uint64
+}
+
+type requestMetric struct {
+	route, method string
+	code          int
 }
 
 // New returns a Server backed by s. page holds index.html.
 func New(s store.Store, page fs.FS, log *slog.Logger) *Server {
-	return &Server{store: s, page: page, log: log}
+	return &Server{store: s, page: page, log: log, requests: make(map[requestMetric]uint64)}
 }
 
 // Handler returns the HTTP routes.
@@ -35,8 +47,62 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /api/entries", s.listEntries)
 	mux.HandleFunc("POST /api/entries", s.addEntry)
+	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.Handle("GET /", http.FileServerFS(s.page))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := &statusWriter{ResponseWriter: w}
+		mux.ServeHTTP(rw, r)
+		route := r.Pattern
+		if _, path, ok := strings.Cut(route, " "); ok {
+			route = path
+		}
+		if route == "" {
+			route = "unmatched"
+		}
+		s.metricsMu.Lock()
+		s.requests[requestMetric{route: route, method: r.Method, code: rw.status}]++
+		s.metricsMu.Unlock()
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) { w.status = code; w.ResponseWriter.WriteHeader(code) }
+func (w *statusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	s.metricsMu.Lock()
+	defer s.metricsMu.Unlock()
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "# TYPE guestbook_http_requests_total counter\n")
+	keys := make([]requestMetric, 0, len(s.requests))
+	for key := range s.requests {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.route != b.route {
+			return a.route < b.route
+		}
+		if a.method != b.method {
+			return a.method < b.method
+		}
+		return a.code < b.code
+	})
+	for _, key := range keys {
+		_, _ = fmt.Fprintf(w, "guestbook_http_requests_total{route=%q,method=%q,code=%q} %d\n", key.route, key.method, strconv.Itoa(key.code), s.requests[key])
+	}
+	_, _ = io.WriteString(w, "# TYPE guestbook_entries_created_total counter\n")
+	_, _ = fmt.Fprintf(w, "guestbook_entries_created_total %d\n", s.entriesCreated)
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -95,6 +161,9 @@ func (s *Server) addEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not store entry")
 		return
 	}
+	s.metricsMu.Lock()
+	s.entriesCreated++
+	s.metricsMu.Unlock()
 	writeJSON(w, http.StatusCreated, e)
 }
 
